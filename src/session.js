@@ -88,6 +88,7 @@ export class VlessSession extends DurableObject {
             console.error('[vless-session] vless_parse_failed', {
               reason: parsed.error,
               bufferedBytes: this.initBuffer.byteLength,
+              ...(parsed.diagnostic || {}),
             });
             await this.closeSession('vless_parse_failed');
             break;
@@ -306,7 +307,18 @@ function parseVless(bytes, expectedUuid) {
     address = parts.join(':');
     offset += 16;
   } else {
-    return { error: 'unknown-address-type' };
+    return {
+      error: 'unknown-address-type',
+      diagnostic: {
+        version: bytes[0],
+        addonLength: bytes[17],
+        commandOffset: 18 + bytes[17],
+        command,
+        port,
+        addressTypeOffset: offset - 1,
+        addressType,
+      },
+    };
   }
   return { version: bytes[0], command, port, addressType, address, dataOffset: offset };
 }
