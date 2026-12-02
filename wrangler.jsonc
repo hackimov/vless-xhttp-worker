@@ -14,5 +14,13 @@
   "vars": {
     "XHTTP_PATH": "/api/v3/events",
     "DOH_URL": "https://cloudflare-dns.com/dns-query"
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    }
   }
 }
