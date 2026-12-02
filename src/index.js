@@ -66,7 +66,7 @@ async function proxyXhttp(request, requestUrl, upstreamUrl, clientBasePath) {
       return new Response('Invalid UPSTREAM_URL configuration', { status: 500 });
     }
 
-    const upstreamBasePath = origin.pathname.replace(/\\/+$/, '');
+    const upstreamBasePath = origin.pathname.replace(/\/+$/, '');
     const requestSuffix = requestUrl.pathname.slice(clientBasePath.length);
     origin.pathname = `${upstreamBasePath}${requestSuffix}`;
     origin.search = requestUrl.search;
