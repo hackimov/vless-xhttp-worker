@@ -27,8 +27,6 @@ export class VlessSession extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
-    const sessionId = request.headers.get('x-vless-session-id') || '';
-
     if (request.method === 'GET') {
       if (this.getOpened || this.closed) return new Response('Conflict', { status: 409 });
       this.getOpened = true;
