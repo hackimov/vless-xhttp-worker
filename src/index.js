@@ -19,7 +19,9 @@ export default {
       return decoy(request, env, url);
     }
 
-    if (!env.UUID || !isUuid(env.UUID)) {
+    // When UPSTREAM_URL is configured, transparently forward XHTTP packet-up
+    // requests to the existing Xray server instead of parsing VLESS in the Worker.
+    if (!env.UPSTREAM_URL && (!env.UUID || !isUuid(env.UUID))) {
       return new Response('Worker is not configured', { status: 500 });
     }
 
@@ -41,6 +43,10 @@ export default {
       return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, POST, HEAD' } });
     }
 
+    if (env.UPSTREAM_URL) {
+      return proxyXhttp(request, url, env.UPSTREAM_URL, basePath);
+    }
+
     const id = env.SESSIONS.idFromName(sessionId);
     const stub = env.SESSIONS.get(id);
     const forwarded = new Request(request, {
@@ -51,6 +57,62 @@ export default {
     return stub.fetch(forwarded);
   },
 };
+
+async function proxyXhttp(request, requestUrl, upstreamUrl, clientBasePath) {
+  let target;
+  try {
+    const origin = new URL(upstreamUrl);
+    if (origin.protocol !== 'https:' || origin.username || origin.password || origin.search || origin.hash) {
+      return new Response('Invalid UPSTREAM_URL configuration', { status: 500 });
+    }
+
+    const upstreamBasePath = origin.pathname.replace(/\\/+$/, '');
+    const requestSuffix = requestUrl.pathname.slice(clientBasePath.length);
+    origin.pathname = `${upstreamBasePath}${requestSuffix}`;
+    origin.search = requestUrl.search;
+    target = origin;
+
+    const headers = new Headers(request.headers);
+    for (const name of [
+      'host',
+      'connection',
+      'keep-alive',
+      'proxy-authenticate',
+      'proxy-authorization',
+      'te',
+      'trailer',
+      'transfer-encoding',
+      'upgrade',
+      'content-length',
+    ]) {
+      headers.delete(name);
+    }
+
+    const upstreamRequest = new Request(target, {
+      method: request.method,
+      headers,
+      body: request.method === 'POST' ? request.body : null,
+      redirect: 'manual',
+    });
+    const upstreamResponse = await fetch(upstreamRequest);
+    const responseHeaders = new Headers(upstreamResponse.headers);
+    for (const name of ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']) {
+      responseHeaders.delete(name);
+    }
+
+    return new Response(upstreamResponse.body, {
+      status: upstreamResponse.status,
+      statusText: upstreamResponse.statusText,
+      headers: responseHeaders,
+    });
+  } catch (error) {
+    console.error('[xhttp-proxy] upstream_request_failed', {
+      method: request.method,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return new Response('Bad Gateway', { status: 502 });
+  }
+}
 
 function normalizeBasePath(path) {
   let value = String(path || '/api/v3/events');
