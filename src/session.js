@@ -32,7 +32,6 @@ export class VlessSession extends DurableObject {
     if (request.method === 'GET') {
       if (this.getOpened || this.closed) return new Response('Conflict', { status: 409 });
       this.getOpened = true;
-      console.log('[vless-session] downlink_open', { session: shortSessionId(sessionId) });
       const stream = new TransformStream();
       this.downWriter = stream.writable.getWriter();
       this.flushDownlink().catch(() => this.closeSession());
@@ -66,12 +65,6 @@ export class VlessSession extends DurableObject {
       }
       if (payload.byteLength > MAX_POST_BYTES) return new Response('Payload Too Large', { status: 413 });
       this.pending.set(seq, payload);
-      if (seq === 0) {
-        console.log('[vless-session] first_uplink_packet', {
-          session: shortSessionId(sessionId),
-          bytes: payload.byteLength,
-        });
-      }
       await this.processPending();
       if (this.closed) return new Response('Bad Gateway', { status: 502 });
       return new Response(null, { status: 200, headers: xhttpHeaders() });
@@ -104,12 +97,6 @@ export class VlessSession extends DurableObject {
           const firstPacket = this.initBuffer;
           this.initBuffer = new Uint8Array(0);
           this.vlessVersion = parsed.version;
-          console.log('[vless-session] vless_request_parsed', {
-            command: parsed.command,
-            port: parsed.port,
-            addressType: firstPacket[parsed.dataOffset - (parsed.address?.length || 0) - 1],
-            initialPayloadBytes: firstPacket.byteLength - parsed.dataOffset,
-          });
           if (parsed.command === 1) {
             this.protocolMode = 'tcp';
             await this.openTcp(parsed, firstPacket.subarray(parsed.dataOffset));
@@ -143,18 +130,17 @@ export class VlessSession extends DurableObject {
     let socket;
     let target = parsed.address;
     try {
-      console.log('[vless-session] tcp_connect_start', { port: parsed.port });
       socket = connect({ hostname: target, port: parsed.port });
       this.socket = socket;
       await socket.opened;
-      console.log('[vless-session] tcp_connect_opened', { port: parsed.port });
       this.socketWriter = socket.writable.getWriter();
       if (initialPayload.byteLength) {
         await this.socketWriter.write(initialPayload);
-        console.log('[vless-session] tcp_initial_write_ok', { bytes: initialPayload.byteLength });
       }
     } catch (error) {
       console.error('[vless-session] tcp_connect_or_initial_write_failed', {
+        target,
+        addressType: parsed.addressType,
         port: parsed.port,
         error: errorMessage(error),
         proxyFallbackConfigured: Boolean(this.env.PROXYIP),
@@ -163,18 +149,17 @@ export class VlessSession extends DurableObject {
       if (this.env.PROXYIP) {
         try {
           target = this.env.PROXYIP;
-          console.log('[vless-session] tcp_proxy_fallback_start', { port: parsed.port });
           socket = connect({ hostname: target, port: parsed.port });
           this.socket = socket;
           await socket.opened;
-          console.log('[vless-session] tcp_proxy_fallback_opened', { port: parsed.port });
           this.socketWriter = socket.writable.getWriter();
           if (initialPayload.byteLength) {
             await this.socketWriter.write(initialPayload);
-            console.log('[vless-session] tcp_proxy_initial_write_ok', { bytes: initialPayload.byteLength });
           }
         } catch (fallbackError) {
           console.error('[vless-session] tcp_proxy_fallback_failed', {
+            target,
+            addressType: parsed.addressType,
             port: parsed.port,
             error: errorMessage(fallbackError),
           });
@@ -207,7 +192,6 @@ export class VlessSession extends DurableObject {
       while (!this.closed) {
         const { value, done } = await reader.read();
         if (done) {
-          console.log('[vless-session] tcp_read_eof');
           break;
         }
         if (value?.byteLength) {
@@ -279,7 +263,6 @@ export class VlessSession extends DurableObject {
   async closeSession(reason = 'unspecified') {
     if (this.closed) return;
     this.closed = true;
-    console.log('[vless-session] session_closed', { reason, mode: this.protocolMode });
     try { await this.socketWriter?.close(); } catch {}
     try { this.socket?.close(); } catch {}
     try { await this.downWriter?.close(); } catch {}
@@ -287,10 +270,6 @@ export class VlessSession extends DurableObject {
     this.downQueue = [];
     this.downQueueBytes = 0;
   }
-}
-
-function shortSessionId(value) {
-  return String(value || '').slice(0, 8);
 }
 
 function errorMessage(error) {
@@ -331,7 +310,7 @@ function parseVless(bytes, expectedUuid) {
   } else {
     return { error: 'unknown-address-type' };
   }
-  return { version: bytes[0], command, port, address, dataOffset: offset };
+  return { version: bytes[0], command, port, addressType, address, dataOffset: offset };
 }
 
 function concat(a, b) {
