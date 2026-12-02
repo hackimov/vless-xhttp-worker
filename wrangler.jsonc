@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vless-xhttp-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-02",
+  "durable_objects": {
+    "bindings": [
+      { "name": "SESSIONS", "class_name": "VlessSession" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["VlessSession"] }
+  ],
+  "vars": {
+    "XHTTP_PATH": "/api/v3/events",
+    "DOH_URL": "https://cloudflare-dns.com/dns-query"
+  }
+}
